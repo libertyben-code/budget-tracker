@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { openDb } from '../src/db.js';
-import { startApp } from './helpers.js';
+import { startApp, signIn } from './helpers.js';
 import { autoCategorize } from '../../shared/categorize.js';
 
 
@@ -34,13 +34,17 @@ test('one category list, with counts across accounts, whichever budget account i
   assert.equal((await post(app, '/api/categories', { name: 'Gifts' })).status, 201);
   assert.equal((await post(app, '/api/categories', { name: 'Gifts' })).status, 201, 'adding twice is harmless');
 
-  const expected = [{ name: 'Gifts', count: 0 }, { name: 'Groceries', count: 3 }, { name: 'Rent', count: 1 }];
+  const expected = [
+    { name: 'Gifts', count: 0, leftOut: false },
+    { name: 'Groceries', count: 3, leftOut: false },
+    { name: 'Rent', count: 1, leftOut: false },
+  ];
   assert.deepEqual((await get(app, '/api/categories')).body, expected);
   assert.deepEqual((await get(app, '/api/accounts/default/data')).body.categories, expected);
   assert.deepEqual((await get(app, `/api/accounts/${joint}/data`)).body.categories, expected);
 
   assert.equal((await app.fetch(`/api/accounts/${joint}`, { method: 'DELETE' })).status, 204);
-  assert.deepEqual((await get(app, '/api/categories')).body, [{ name: 'Gifts', count: 0 }, { name: 'Groceries', count: 2 }],
+  assert.deepEqual((await get(app, '/api/categories')).body, [{ name: 'Gifts', count: 0, leftOut: false }, { name: 'Groceries', count: 2, leftOut: false }],
     'a custom category outlives the account it was added from');
 });
 
@@ -66,7 +70,73 @@ test('rename and delete reach every budget account', async (t) => {
   assert.deepEqual(deleted.body, { transactions: 2, rules: 1 });
   assert.deepEqual(categoriesOf(app.db, 'default'), ['Uncategorized']);
   assert.deepEqual(categoriesOf(app.db, joint), ['Uncategorized', 'Rent']);
-  assert.deepEqual((await get(app, '/api/categories')).body, [{ name: 'Rent', count: 1 }, { name: 'Uncategorized', count: 2 }]);
+  assert.deepEqual((await get(app, '/api/categories')).body, [{ name: 'Rent', count: 1, leftOut: false }, { name: 'Uncategorized', count: 2, leftOut: false }]);
+});
+
+const leftOutOf = async (app) => Object.fromEntries((await get(app, '/api/categories')).body.map(c => [c.name, c.leftOut]));
+
+test('a category can be left out of income and spending, and rename and delete carry the flag', async (t) => {
+  const app = await startApp();
+  t.after(app.close);
+  addTx(app.db, 'default', 'Transfers');
+  addTx(app.db, 'default', 'Groceries');
+  assert.equal((await post(app, '/api/categories', { name: 'Savings top-up', leftOut: true })).status, 201);
+
+  // a category only on transactions gets a custom row to hold the flag
+  assert.deepEqual((await json(await post(app, '/api/categories/left-out', { name: 'Transfers', leftOut: true }))).body,
+    { name: 'Transfers', leftOut: true });
+  assert.deepEqual(await leftOutOf(app), { Groceries: false, 'Savings top-up': true, Transfers: true });
+  assert.deepEqual((await get(app, '/api/accounts/default/data')).body.categories.find(c => c.name === 'Transfers'),
+    { name: 'Transfers', count: 1, leftOut: true });
+
+  await post(app, '/api/categories/left-out', { name: 'Savings top-up', leftOut: false });
+  assert.equal((await leftOutOf(app))['Savings top-up'], false);
+
+  await post(app, '/api/categories/rename', { from: 'Transfers', to: 'Moves' });
+  assert.deepEqual(await leftOutOf(app), { Groceries: false, Moves: true, 'Savings top-up': false });
+  // merging keeps it left out if either was, whichever way round
+  await post(app, '/api/categories/rename', { from: 'Savings top-up', to: 'Moves' });
+  assert.deepEqual(await leftOutOf(app), { Groceries: false, Moves: true });
+  await post(app, '/api/categories/rename', { from: 'Groceries', to: 'Moves' });
+  assert.deepEqual(await leftOutOf(app), { Moves: true });
+
+  await post(app, '/api/categories/delete', { category: 'Moves', replacement: 'Uncategorized' });
+  assert.deepEqual(await leftOutOf(app), { Uncategorized: false });
+  assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM custom_categories').get().n, 0);
+
+  for (const body of [{}, { name: 'X' }, { name: 'X', leftOut: 'yes' }, { name: ' ', leftOut: true }, { leftOut: true }]) {
+    assert.equal((await post(app, '/api/categories/left-out', body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await post(app, '/api/categories', { name: 'Y', leftOut: 1 })).status, 400);
+});
+
+test("one household's flag does not reach another's category of the same name", async (t) => {
+  const app = await startApp();
+  t.after(app.close);
+  const brother = signIn(app.db, 'brother');
+  addTx(app.db, 'default', 'Transfers');
+  await app.as(brother)('/api/categories/left-out', { method: 'POST', headers, body: JSON.stringify({ name: 'Transfers', leftOut: true }) });
+  assert.deepEqual(await leftOutOf(app), { Transfers: false });
+});
+
+test('v9 migration adds the left-out flag to existing custom categories, off', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt-categories-v9-'));
+  const dbPath = path.join(dir, 'old.db');
+  const schema = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/schema.sql'), 'utf8')
+    .replace(/\n\s*-- money moved[^\n]*\n[^\n]*\n\s*left_out[^\n]*/, '');
+  const old = new Database(dbPath);
+  old.exec(schema);
+  old.exec(`
+    UPDATE meta SET value = '8' WHERE key = 'schema_version';
+    INSERT INTO custom_categories (workspace_id, name) VALUES ('home', 'Gifts');
+  `);
+  assert.ok(!old.pragma('table_info(custom_categories)').some(c => c.name === 'left_out'), 'the v8 shape');
+  old.close();
+
+  const db = openDb(dbPath);
+  t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  assert.deepEqual(db.prepare('SELECT name, left_out FROM custom_categories').all(), [{ name: 'Gifts', left_out: 0 }]);
+  assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '9');
 });
 
 test('v4 migration merges the per-account custom categories into one list', (t) => {
@@ -96,12 +166,12 @@ test('v4 migration merges the per-account custom categories into one list', (t) 
 
   const db = openDb(dbPath);
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  assert.deepEqual(db.pragma('table_info(custom_categories)').map(c => c.name), ['workspace_id', 'name', 'created_at']);
+  assert.deepEqual(db.pragma('table_info(custom_categories)').map(c => c.name), ['workspace_id', 'name', 'created_at', 'left_out']);
   assert.deepEqual(db.prepare('SELECT name, created_at FROM custom_categories ORDER BY name').all(), [
     { name: 'Gifts', created_at: '2026-09-01 00:00:00' },
     { name: 'Pets', created_at: '2026-09-03 00:00:00' },
   ]);
-  assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '8');
+  assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '9');
 
   db.prepare("DELETE FROM accounts WHERE id = 'joint'").run();
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM custom_categories').get().n, 2, 'no longer owned by an account');

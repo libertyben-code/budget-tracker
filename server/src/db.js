@@ -59,7 +59,9 @@ function migrate(db) {
   db.exec('CREATE INDEX IF NOT EXISTS idx_savings_workspace ON savings_accounts(workspace_id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_bank_connections_workspace ON bank_connections(workspace_id)');
   db.prepare("INSERT OR IGNORE INTO accounts (id, name, workspace_id) VALUES ('default', 'Main Account', 'home')").run();
-  db.prepare("UPDATE meta SET value = '8' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 8").run();
+  // v9: a category may be left out of income and spending (after v8, which rebuilds the table)
+  ensureColumn(db, 'custom_categories', 'left_out', 'INTEGER NOT NULL DEFAULT 0');
+  db.prepare("UPDATE meta SET value = '9' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 9").run();
 }
 
 function hasColumn(db, table, column) {

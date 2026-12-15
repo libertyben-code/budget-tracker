@@ -7,7 +7,7 @@ import { accountTiles, balanceOf } from './header.js';
 import { plural } from './bank-sync.js';
 import {
   categoryPalette, monthlyData, monthLabel, monthTitle, dayTitle, monthSpan, partialMonths, spendingByCategoryMonth,
-  addMonths, dashboardMonth, monthTransactions, transactionsUpTo, months, stats, accountBalance, accountCurrency, lastBankSync, bankSyncFailed,
+  addMonths, dashboardMonth, monthTransactions, transactionsUpTo, months, stats, counts, accountBalance, accountCurrency, lastBankSync, bankSyncFailed,
 } from '../derive.js';
 import { monthKey, todayIso } from '/shared/dates.js';
 
@@ -111,8 +111,8 @@ function renderBalance(state, t) {
   </div>`;
 }
 
-function renderMonth(rows, t, currency) {
-  const s = stats(rows);
+function renderMonth(state, rows, t, currency) {
+  const s = stats(rows, counts(state));
   return `
   <div class="card glance-card">
     <div class="glance-label">${esc(t('app.net'))}</div>
@@ -121,6 +121,7 @@ function renderMonth(rows, t, currency) {
       <div><span class="glance-label">${esc(t('app.moneyIn'))}</span><span class="pos">${money(s.income, { currency })}</span></div>
       <div><span class="glance-label">${esc(t('app.moneyOut'))}</span><span class="neg">${money(s.spending, { currency })}</span></div>
     </div>
+    ${s.movedCount ? `<div class="glance-meta glance-moved">${esc(t('app.movedBetween', { amount: money(s.moved, { currency, signed: true }) }))}</div>` : ''}
   </div>`;
 }
 
@@ -334,7 +335,7 @@ export function render(state, t) {
     ${state.accounts.length > 1 ? renderTotal(state, t) : renderBalance(state, t)}
     ${renderAccountGrid(state, t)}
     ${renderMonthStepper(state, t, month)}
-    ${renderMonth(monthTransactions(state, month), t, currency)}
+    ${renderMonth(state, monthTransactions(state, month), t, currency)}
     ${renderToCategorise(state, t)}
     <div class="charts">
       ${renderAnalysisBar(state, t, view, palette)}
@@ -449,7 +450,7 @@ export function afterRender(state, t) {
     },
   }));
 
-  const flow = monthlyData(transactionsUpTo(state, month));
+  const flow = monthlyData(transactionsUpTo(state, month), counts(state));
   const from = Math.max(flow.monthKeys.length - monthCount, 0);
   const flowData = {
     labels: flow.monthKeys.slice(from).map(m => monthLabel(m, state.ui.lang)),

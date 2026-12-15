@@ -41,6 +41,20 @@ function focusRowButton(action, category) {
   [...document.querySelectorAll(`#category-manager [data-action="${action}"]`)].find(button => button.dataset.cat === category)?.focus();
 }
 
+function leftOutToggle(c, state, t) {
+  if (c === 'Uncategorized') return '';
+  const fed = state.savingsAccounts.find(s => s.category === c);
+  if (fed) {
+    return `<span class="cat-left-out on fixed"><span class="check-box">${icons.check}</span>${esc(t('categoryManager.leftOutFed', { name: fed.name }))}</span>`;
+  }
+  const on = state.categories.some(x => x.name === c && x.leftOut);
+  return `
+          <button class="cat-left-out ${on ? 'on' : ''}" data-action="toggle-left-out" data-cat="${esc(c)}" role="checkbox" aria-checked="${on}"
+                  aria-label="${esc(t('categoryManager.leftOutNamed', { category: categoryName(c, t) }))}">
+            <span class="check-box">${icons.check}</span>${esc(t('categoryManager.leftOut'))}
+          </button>`;
+}
+
 function deleteRow(category, count, t) {
   return `
         <div class="panel-list-item delete-confirm" id="delete-cat-row" role="group" aria-labelledby="delete-cat-title" tabindex="-1">
@@ -93,7 +107,10 @@ export function render(state, t) {
           <button class="btn small" data-action="cancel-rename-category">${esc(t('common.cancel'))}</button>
         </div>` : deleting === c ? deleteRow(c, counts[c] || 0, t) : `
         <div class="panel-list-item">
-          <span class="grow">${esc(categoryName(c, t))}</span>
+          <div class="grow cat-main">
+            <span>${esc(categoryName(c, t))}</span>
+            ${leftOutToggle(c, state, t)}
+          </div>
           <span class="badge">${esc(t(counts[c] === 1 ? 'categoryManager.transactionCountOne' : 'categoryManager.transactionCount', { count: counts[c] || 0 }))}</span>
           <button class="icon-btn accent" data-action="start-rename-category" data-cat="${esc(c)}" title="${esc(t('categoryManager.renameCategory'))}" aria-label="${esc(t('categoryManager.renameNamed', { category: c }))}">${icons.edit}</button>
           <button class="icon-btn danger" data-action="start-delete-category" data-cat="${esc(c)}" title="${esc(t('categoryManager.deleteCategoryTitle'))}" aria-label="${esc(t('categoryManager.deleteNamed', { category: c }))}">${icons.trash}</button>
@@ -106,8 +123,9 @@ export function render(state, t) {
 export const actions = {
   'add-starter-categories': async (el, ev, t) => {
     const names = t('categoryManager.starterNames').split(', ');
-    await Promise.all(names.map(name => api.addCategory(name)));
-    set({ categories: [...get().categories, ...names.map(name => ({ name, count: 0 }))] });
+    const leftOut = t('categoryManager.starterLeftOut');
+    await Promise.all(names.map(name => api.addCategory(name, name === leftOut)));
+    set({ categories: [...get().categories, ...names.map(name => ({ name, count: 0, leftOut: name === leftOut }))] });
     rememberStarterOffered(true);
     toast(t('categoryManager.starterAdded', { count: names.length }), {
       type: 'success',
@@ -133,7 +151,19 @@ export const actions = {
     }
     await api.addCategory(name);
     resetFields('new-cat-input');
-    set({ categories: [...state.categories, { name, count: 0 }] });
+    set({ categories: [...state.categories, { name, count: 0, leftOut: false }] });
+  },
+  'toggle-left-out': async (el) => {
+    const name = el.dataset.cat;
+    const leftOut = el.getAttribute('aria-checked') !== 'true';
+    await api.setCategoryLeftOut(name, leftOut);
+    const { categories: list } = get();
+    set({
+      categories: list.some(c => c.name === name)
+        ? list.map(c => (c.name === name ? { ...c, leftOut } : c))
+        : [...list, { name, count: 0, leftOut }],
+    });
+    focusRowButton('toggle-left-out', name);
   },
   'start-rename-category': (el) => {
     setUi({ editingCategory: el.dataset.cat, deletingCategory: null });

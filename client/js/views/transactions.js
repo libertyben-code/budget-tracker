@@ -1,7 +1,7 @@
 import { esc, money, currencySymbol, categoryName, icons, checkPill, toast } from '../dom.js';
 import { get, set, setUi, setFilter, subscribe } from '../store.js';
 import { api } from '../api.js';
-import { filteredTransactions, stats, accountBalance, accountCurrency, dayTitle, monthTitle, categories } from '../derive.js';
+import { filteredTransactions, stats, counts, accountBalance, accountCurrency, dayTitle, monthTitle, categories } from '../derive.js';
 import { isoToDisplay, todayIso, toIso } from '/shared/dates.js';
 import { render as renderFilters } from './filters.js';
 import { openCategoryPicker, readRecent } from './category-picker.js';
@@ -58,7 +58,7 @@ function emptyMessage(f, lang, t) {
 }
 
 export function renderTiles(state, rows, t) {
-  const s = stats(rows);
+  const s = stats(rows, counts(state));
   const balance = accountBalance(state);
   const currency = accountCurrency(state);
   let balanceBody;
@@ -83,6 +83,7 @@ export function renderTiles(state, rows, t) {
       <div class="tile-meta">
         <span>${esc(t('app.moneyIn'))} <span class="pos">${money(s.income, { currency })}</span></span>
         <span>${esc(t('app.moneyOut'))} <span class="neg">${money(s.spending, { currency })}</span></span>
+        ${s.movedCount ? `<span>${esc(t('app.movedBetween', { amount: money(s.moved, { currency, signed: true }) }))}</span>` : ''}
       </div>
     </div>
   </div>`;

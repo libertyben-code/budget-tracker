@@ -243,7 +243,7 @@ test('v8 migration hands everything from before logins to the home household', (
   }
   assert.deepEqual(db.prepare('SELECT id, pattern, category FROM category_rules').all(), [{ id: 7, pattern: 'netflix', category: 'Fun' }]);
   assert.equal(JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'joint'").get().value).name2, 'Léa');
-  assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '8');
+  assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '9');
 
   const owner = createUser(db, { username: 'owner', displayName: 'Ben', role: 'admin' });
   const brother = createUser(db, { username: 'brother', displayName: 'Tom', role: 'admin' });

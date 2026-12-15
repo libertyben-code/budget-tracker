@@ -100,6 +100,9 @@ CREATE TABLE IF NOT EXISTS custom_categories (
   workspace_id TEXT NOT NULL,
   name         TEXT NOT NULL,
   created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  -- money moved between the household's own accounts: it moves the balance but is neither
+  -- income nor spending. A category only on transactions gets a row when it is flagged.
+  left_out     INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (workspace_id, name)
 );
 
@@ -173,5 +176,5 @@ CREATE TABLE IF NOT EXISTS bank_accounts (
 );
 CREATE INDEX IF NOT EXISTS idx_ba_connection ON bank_accounts(connection_id);
 
-INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '8');
+INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '9');
 INSERT OR IGNORE INTO workspaces (id, name, created_at) VALUES ('home', 'Home', datetime('now'));
