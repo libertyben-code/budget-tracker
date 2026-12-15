@@ -33,7 +33,7 @@ It used to be called Budget Tracker, and the project still is: the repository, f
 
 - **Balance** — the real account balance: from the bank for synced accounts, or an opening balance plus transactions for manual ones (set it from the account menu).
 - Month stepper with the month's net, money in and money out, and a "transactions need a category" card.
-- Spending by category, monthly overview (income vs. spending) and per-category-by-month trend with a 6M/12M/All range.
+- **Spending analysis** with a 6M/12M/All range: category chips to focus on one category or compare up to four; the month's spending by category against the 6-month average (fixed costs can be hidden); a trend chart; and a category × month table shaded against each category's own average, where a cell opens those transactions. Monthly overview of income vs. spending below.
 - A welcome card on an empty account: link a bank, import a CSV or add a transaction.
 
 ### Joint Split

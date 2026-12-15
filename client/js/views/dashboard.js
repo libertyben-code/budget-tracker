@@ -1,21 +1,32 @@
-import { esc, money, categoryName, chartColors, checkRow, icons } from '../dom.js';
-import { get, set, setUi } from '../store.js';
+import { esc, money, currencySymbol, categoryName, chartColors, icons } from '../dom.js';
+import { get, set, setUi, setFilter } from '../store.js';
 import { api } from '../api.js';
 import { renderStarterOffer } from './category-manager.js';
-import { slidersIcon } from './filters.js';
 import { openInbox } from './categorise.js';
 import { accountTiles, balanceOf } from './header.js';
 import { plural } from './bank-sync.js';
 import {
-  categoryPalette, categoryData, categoryByMonthData, monthlyData, monthLabel, monthTitle, dayTitle, OTHER,
+  categoryPalette, monthlyData, monthLabel, monthTitle, dayTitle, monthSpan, partialMonths, spendingByCategoryMonth,
   addMonths, dashboardMonth, monthTransactions, transactionsUpTo, months, stats, accountBalance, accountCurrency, lastBankSync, bankSyncFailed,
 } from '../derive.js';
 import { monthKey, todayIso } from '/shared/dates.js';
 
 const kept = new Map();
 let bankStatusAsked = false;
+let whereFromRight = 0;
 
 const RANGE_MONTHS = { '6m': 6, '12m': 12, all: Infinity };
+const USUAL_MONTHS = 6;
+const MAX_FOCUS = 4;
+// Folded categories share the "other" grey, so compared lines tell them apart by dash.
+// 6-on-4-off is left to the average line.
+const GREY_DASHES = [[], [2, 3], [12, 4], [8, 3, 2, 3]];
+
+const sum = (values) => values.reduce((total, v) => total + v, 0);
+const average = (values) => (values.length ? sum(values) / values.length : null);
+const round2 = (value) => Math.round(value * 100) / 100;
+const cssColor = (name, palette) => (palette.slotIndex.has(name) ? `var(--chart-${palette.slotIndex.get(name) + 1})` : 'var(--chart-other)');
+const dot = (color) => `<span class="cat-dot" style="background:${color}"></span>`;
 
 const chevron = (d) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 
@@ -123,6 +134,157 @@ function renderToCategorise(state, t) {
   </div>`;
 }
 
+// Spending per category over the months the range shows, ending at the dashboard month.
+// Averages leave out months still in progress or only partly in the history.
+function analysis(state) {
+  const month = dashboardMonth(state);
+  const span = monthSpan(state, month, RANGE_MONTHS[state.ui.chartRange] || 6);
+  const partial = partialMonths(state);
+  const full = span.filter(m => !partial.has(m));
+  const grid = spendingByCategoryMonth(state, span);
+  const rows = Object.keys(grid).map((name) => {
+    const values = span.map(m => grid[name][m] || 0);
+    return { name, values, total: sum(values), avg: average(full.map(m => grid[name][m] || 0)) };
+  }).sort((a, b) => b.total - a.total);
+  const totals = span.map((_, i) => sum(rows.map(r => r.values[i])));
+  const totalAvg = full.length ? sum(rows.map(r => r.avg)) : null;
+  const focus = state.ui.chartFocus.filter(name => grid[name]);
+  return { month, span, partial, rows, totals, totalAvg, focus };
+}
+
+function renderAnalysisBar(state, t, { rows, focus }, palette) {
+  const rangeBtn = (id, label) => `<button class="${state.ui.chartRange === id ? 'active' : ''}" data-action="chart-range" data-range="${id}">${esc(label)}</button>`;
+  const chip = (name, label, on, mark = '') => `<button class="chip-btn ${on ? 'active' : ''}" data-action="chart-focus" data-cat="${esc(name)}" aria-pressed="${on}">${mark}${esc(label)}</button>`;
+  return `
+  <div class="card chart-wide">
+    <div class="row">
+      <h2 class="grow" style="margin:0">${esc(t('dashboard.analysis'))}</h2>
+      <div class="seg" role="group" aria-label="${esc(t('dashboard.trendRange'))}">
+        ${rangeBtn('6m', '6M')}
+        ${rangeBtn('12m', '12M')}
+        ${rangeBtn('all', t('common.all'))}
+      </div>
+    </div>
+    <div class="focus-chips" role="group" aria-label="${esc(t('dashboard.focusLabel'))}">
+      ${chip('', t('common.all'), !focus.length)}
+      ${rows.map(r => chip(r.name, categoryName(r.name, t), focus.includes(r.name), dot(cssColor(r.name, palette)))).join('')}
+    </div>
+    ${focus.length ? '' : `<p class="chart-note muted">${esc(t('dashboard.focusHint', { count: MAX_FOCUS }))}</p>`}
+  </div>`;
+}
+
+// The dashboard month against the months before it. A category with the same amount every
+// month (rent, a loan) can be hidden so the bars that vary get the width.
+function renderUsual(state, t, { month, partial, focus }, palette, currency) {
+  const usualMonths = monthSpan(state, addMonths(month, -1), USUAL_MONTHS).filter(m => !partial.has(m));
+  const grid = spendingByCategoryMonth(state, [...usualMonths, month]);
+  const usual = (name) => (usualMonths.length ? average(usualMonths.map(m => grid[name][m] || 0)) : null);
+  const current = Object.keys(grid).filter(name => grid[name][month]).sort((a, b) => grid[b][month] - grid[a][month]);
+  const fixed = current.filter((name) => {
+    const values = usualMonths.map(m => grid[name][m] || 0);
+    return values.length >= 3 && Math.min(...values) > 0 && Math.max(...values) - Math.min(...values) <= Math.max(...values) * 0.1;
+  });
+  const hidden = state.ui.hideFixed ? fixed : [];
+  const shown = current.filter(name => !hidden.includes(name));
+  const monthTotal = sum(current.map(name => grid[name][month]));
+  const scale = Math.max(1, ...shown.map(name => Math.max(grid[name][month], usual(name) || 0)));
+  const ongoing = month === monthKey(todayIso());
+
+  const rowHtml = (name) => {
+    const value = grid[name][month];
+    const avg = usual(name);
+    const on = !focus.length || focus.includes(name);
+    const diff = avg === null ? null : value - avg;
+    // An unfinished month is always under its average; only being over already says something.
+    const showDiff = diff !== null && Math.round(diff) !== 0 && !(ongoing && diff < 0);
+    const notable = diff !== null && Math.abs(diff) >= Math.max(avg * 0.15, 5);
+    const share = Math.round((value / monthTotal) * 100);
+    return `
+      <button class="usual-row ${on ? '' : 'dim'}" data-action="dash-open-tx" data-cat="${esc(name)}" data-month="${month}" title="${esc(t('dashboard.shareOfMonth', { share }))}">
+        <span class="usual-name">${esc(categoryName(name, t))}</span>
+        <span class="usual-track">
+          <span class="usual-bar" style="width:${(value / scale) * 100}%;background:${on ? cssColor(name, palette) : 'var(--border)'}"></span>
+          ${avg ? `<span class="usual-tick" style="left:${(avg / scale) * 100}%"></span>` : ''}
+        </span>
+        <span class="usual-value">${money(value, { currency, whole: true })}${showDiff ? `<span class="usual-delta ${notable ? (diff > 0 ? 'up' : 'down') : ''}">${money(diff, { currency, signed: true, whole: true })}</span>` : ''}</span>
+      </button>`;
+  };
+
+  return `
+  <div class="card">
+    <div class="row">
+      <h2 class="grow" style="margin:0">${esc(t('dashboard.spendingByCategory'))}</h2>
+      ${fixed.length ? `<button class="btn small ghost" data-action="toggle-fixed" aria-pressed="${state.ui.hideFixed}">${esc(t(state.ui.hideFixed ? 'dashboard.showFixed' : 'dashboard.hideFixed'))}</button>` : ''}
+    </div>
+    ${usualMonths.length && current.length ? `<p class="chart-note muted"><span><span class="key-tick"></span>${esc(t(usualMonths.length === 1 ? 'dashboard.usualKeyOne' : 'dashboard.usualKey', { count: usualMonths.length }))}${ongoing ? ` · ${esc(t('dashboard.soFar'))}` : ''}</span></p>` : ''}
+    <div class="usual-list">${shown.map(rowHtml).join('') || `<p class="muted">${esc(t('dashboard.noSpending'))}</p>`}</div>
+    ${hidden.length ? `<p class="chart-note muted">${esc(t('dashboard.fixedHidden', { names: hidden.map(name => categoryName(name, t)).join(', ') }))}</p>` : ''}
+  </div>`;
+}
+
+function renderTrend(t, { rows, totalAvg, focus }, palette, currency) {
+  const avgOf = (name) => rows.find(r => r.name === name).avg;
+  let title = t('dashboard.trend');
+  let key = '';
+  if (focus.length > 1) {
+    title = t('dashboard.compare', { count: focus.length });
+    key = focus.map(name => `<span>${dot(cssColor(name, palette))}${esc(categoryName(name, t))}${avgOf(name) === null ? '' : ` · ${esc(t('dashboard.avgShort'))} ${money(avgOf(name), { currency, whole: true })}`}</span>`).join('');
+  } else {
+    if (focus.length) title = categoryName(focus[0], t);
+    const avg = focus.length ? avgOf(focus[0]) : totalAvg;
+    if (avg !== null) key = `<span><span class="key-dash"></span>${esc(t('dashboard.trendAvg', { amount: money(avg, { currency, whole: true }) }))}</span>`;
+  }
+  return `
+  <div class="card">
+    <h2 style="margin:0">${esc(title)}</h2>
+    <p class="chart-note trend-key muted">${key}</p>
+    <div class="chart-box"><canvas id="chart-trend" role="img" aria-label="${esc(title)}"></canvas></div>
+  </div>`;
+}
+
+// One row per category, every month the range shows: a cell is shaded by how far it sits
+// above or below that category's own average, so a heavy month stands out whatever its size.
+function renderWhere(state, t, { month, span, partial, rows, totals, totalAvg, focus }, palette, currency) {
+  if (!rows.length) return '';
+  const lang = state.ui.lang;
+  const number = new Intl.NumberFormat(lang === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: 0, useGrouping: false });
+  const tint = (value, avg) => {
+    const ratio = avg ? value / avg - 1 : 0;
+    if (Math.abs(ratio) < 0.15) return '';
+    return `--tint:color-mix(in srgb, var(${ratio > 0 ? '--danger' : '--chart-1'}) ${Math.round(10 + Math.min(Math.abs(ratio), 1) * 35)}%, transparent)`;
+  };
+  const avgText = (avg) => (avg === null ? '–' : number.format(avg));
+  // A phone has no room for the Avg column, so the average moves under the name there.
+  const avgLine = (avg) => `<small class="where-name-avg">${esc(t('dashboard.avgShort'))} ${avgText(avg)}</small>`;
+  const head = span.map((m, i) => {
+    const [name, year] = monthLabel(m, lang).split('-');
+    return `<th scope="col" class="${m === month ? 'current' : ''}" ${partial.has(m) ? `title="${esc(t('dashboard.partialMonth'))}"` : ''}>${esc(name)}${i === 0 || m.endsWith('-01') ? `<small>${year}</small>` : ''}</th>`;
+  }).join('');
+  const body = rows.map((r) => {
+    const on = !focus.length || focus.includes(r.name);
+    const label = categoryName(r.name, t);
+    const cells = r.values.map((value, i) => {
+      if (!value) return '<td><span class="where-cell">–</span></td>';
+      const m = span[i];
+      return `<td><button class="where-cell" data-action="dash-open-tx" data-cat="${esc(r.name)}" data-month="${m}" style="${on && !partial.has(m) ? tint(value, r.avg) : ''}" title="${esc(`${label} · ${monthTitle(m, lang)} · ${money(value, { currency })}`)}">${number.format(value)}</button></td>`;
+    }).join('');
+    return `<tr class="${on ? '' : 'dim'}"><th scope="row" class="where-name">${dot(cssColor(r.name, palette))}${esc(label)}${avgLine(r.avg)}</th>${cells}<td class="where-avg">${avgText(r.avg)}</td></tr>`;
+  }).join('');
+  const swatch = (color) => `<span class="cat-dot" style="background:color-mix(in srgb, var(${color}) 40%, transparent)"></span>`;
+  return `
+  <div class="card chart-wide">
+    <h2 style="margin:0">${esc(t('dashboard.whereItWent'))}</h2>
+    <p class="chart-note where-key muted"><span>${swatch('--danger')}${esc(t('dashboard.aboveAverage'))}</span><span>${swatch('--chart-1')}${esc(t('dashboard.belowAverage'))}</span></p>
+    <div class="where-scroll">
+      <table class="where-table">
+        <thead><tr><th scope="col" class="where-name">${esc(currencySymbol(currency))}</th>${head}<th scope="col" class="where-avg">${esc(t('dashboard.avgShort'))}</th></tr></thead>
+        <tbody>${body}</tbody>
+        <tfoot><tr><th scope="row" class="where-name">${esc(t('dashboard.totalRow'))}${avgLine(totalAvg)}</th>${totals.map(v => `<td><span class="where-cell">${number.format(v)}</span></td>`).join('')}<td class="where-avg">${avgText(totalAvg)}</td></tr></tfoot>
+      </table>
+    </div>
+  </div>`;
+}
+
 // render() replaces the whole DOM; an unchanged chart moves its old box into the new
 // placeholder. The box, not just the canvas: Chart.js's ResizeObserver watches the canvas's parent.
 function keepOrBuild(id, key, build) {
@@ -153,34 +315,6 @@ function renderWelcome(state, t) {
   </div>`;
 }
 
-const seriesLabel = (name, t) => (name === OTHER ? t('dashboard.other') : categoryName(name, t));
-
-// The choices are the charts' own series: a category folded into Other has no colour of its own
-// to be drawn in alone. A pick that no longer names a series (another account) is dropped.
-function chartFilter(state, palette = categoryPalette(state)) {
-  const options = [...palette.slotIndex.keys(), ...(palette.fold.size ? [OTHER] : [])];
-  const picked = state.ui.chartCategories.filter(c => options.includes(c));
-  return { options, picked, shows: name => !picked.length || picked.includes(name) };
-}
-
-function renderChartFilter(state, t) {
-  const { options, picked } = chartFilter(state);
-  if (options.length < 2) return '';
-  const label = !picked.length ? t('dashboard.allCategories')
-    : picked.length === 1 ? seriesLabel(picked[0], t)
-    : t('dashboard.selectedCount', { count: picked.length });
-  return `
-    <div class="row" style="margin-bottom:var(--space-3)">
-      <div class="filter-pill ${picked.length ? 'active' : ''}">
-        <button id="chart-filter-open" class="filter-btn" data-action="chart-filter-open" aria-haspopup="dialog"
-                aria-label="${esc(t('dashboard.chartFilterOpen', { summary: label }))}">
-          ${slidersIcon}<span class="filter-cats">${esc(label)}</span>
-        </button>
-        ${picked.length ? `<button class="filter-clear" data-action="chart-filter-clear" title="${esc(t('filters.clear'))}" aria-label="${esc(t('filters.clear'))}">✕</button>` : ''}
-      </div>
-    </div>`;
-}
-
 export function render(state, t) {
   if (!state.transactions.length) {
     return `
@@ -191,48 +325,25 @@ export function render(state, t) {
   </section>`;
   }
   const month = dashboardMonth(state);
-  const rangeBtn = (id, label) => `<button class="${state.ui.chartRange === id ? 'active' : ''}" data-action="chart-range" data-range="${id}">${esc(label)}</button>`;
+  const currency = accountCurrency(state);
+  const palette = categoryPalette(state);
+  const view = analysis(state);
 
   return `
   <section class="view">
     ${state.accounts.length > 1 ? renderTotal(state, t) : renderBalance(state, t)}
     ${renderAccountGrid(state, t)}
     ${renderMonthStepper(state, t, month)}
-    ${renderMonth(monthTransactions(state, month), t, accountCurrency(state))}
+    ${renderMonth(monthTransactions(state, month), t, currency)}
     ${renderToCategorise(state, t)}
-    ${renderChartFilter(state, t)}
     <div class="charts">
-      <div class="card">
-        <h2 style="margin:0 0 8px">${esc(t('dashboard.spendingByCategory'))}</h2>
-        <div class="chart-box"><canvas id="chart-hbar"></canvas></div>
-      </div>
+      ${renderAnalysisBar(state, t, view, palette)}
+      ${renderUsual(state, t, view, palette, currency)}
+      ${renderTrend(t, view, palette, currency)}
+      ${renderWhere(state, t, view, palette, currency)}
       <div class="card chart-wide">
-        <div class="chart-split">
-          <div class="chart-pane">
-            <div class="row" style="margin-bottom:8px">
-              <h2 class="grow" style="margin:0">${esc(t('dashboard.monthlyOverview'))}</h2>
-              <div class="seg">
-                ${rangeBtn('6m', '6M')}
-                ${rangeBtn('12m', '12M')}
-                ${rangeBtn('all', t('common.all'))}
-              </div>
-            </div>
-            <div class="chart-box"><canvas id="chart-flow"></canvas></div>
-          </div>
-          <div class="chart-pane">
-            <div class="row" style="margin-bottom:8px">
-              <div class="grow">
-                <h2 style="margin:0">${esc(t('dashboard.spendingByCategoryMonth'))}</h2>
-                <span class="muted" style="font-size:0.85rem">${esc(t('dashboard.trends'))}</span>
-              </div>
-              <div class="seg">
-                <button class="${state.ui.chartMode === 'stacked' ? 'active' : ''}" data-action="chart-mode" data-mode="stacked">${esc(t('dashboard.stacked'))}</button>
-                <button class="${state.ui.chartMode === 'grouped' ? 'active' : ''}" data-action="chart-mode" data-mode="grouped">${esc(t('dashboard.grouped'))}</button>
-              </div>
-            </div>
-            <div class="chart-box"><canvas id="chart-bar"></canvas></div>
-          </div>
-        </div>
+        <h2 style="margin:0 0 8px">${esc(t('dashboard.monthlyOverview'))}</h2>
+        <div class="chart-box"><canvas id="chart-flow"></canvas></div>
       </div>
     </div>
   </section>`;
@@ -244,6 +355,13 @@ export function afterRender(state, t) {
     bankStatusAsked = true;
     api.bankStatus().then(bankStatus => setUi({ bankStatus }), () => {});
   }
+  // The newest months are on the right: a phone opens the table there, and a re-render keeps
+  // the place the person scrolled to.
+  const where = document.querySelector('.where-scroll');
+  if (where) {
+    where.scrollLeft = where.scrollWidth - where.clientWidth - whereFromRight;
+    where.addEventListener('scroll', () => { whereFromRight = where.scrollWidth - where.clientWidth - where.scrollLeft; }, { passive: true });
+  }
   if (state.ui.tab !== 'dashboard' || typeof Chart === 'undefined' || !state.transactions.length) {
     for (const { chart } of kept.values()) chart.destroy();
     kept.clear();
@@ -252,80 +370,86 @@ export function afterRender(state, t) {
 
   const colors = chartColors();
   const palette = categoryPalette(state);
-  const colorFor = (name) => name === OTHER ? colors.other : colors.palette[palette.slotIndex.get(name) % colors.palette.length];
-  const labelFor = (name) => seriesLabel(name, t);
-  const { shows } = chartFilter(state, palette);
+  const colorFor = (name) => (palette.slotIndex.has(name) ? colors.palette[palette.slotIndex.get(name)] : colors.other);
   const currency = accountCurrency(state);
   const axisTick = (value) => money(value, { currency, compact: true });
   const monthCount = RANGE_MONTHS[state.ui.chartRange] || 6;
   const month = dashboardMonth(state);
-  const trendTx = transactionsUpTo(state, month);
   Chart.defaults.color = colors.text;
   Chart.defaults.borderColor = colors.grid;
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
   const motion = matchMedia('(prefers-reduced-motion: reduce)').matches ? { animation: false } : {};
   const shared = [colors, Chart.defaults.font.family, state.ui.lang, currency, motion];
+  const scales = () => ({
+    x: { grid: { display: false } },
+    y: { beginAtZero: true, ticks: { callback: axisTick } },
+  });
+  const tooltipLabel = (ctx) => `${ctx.dataset.label}: ${money(ctx.parsed.y, { currency })}`;
 
-  // Percentages stay a share of the whole month's spending, so hiding a category doesn't inflate the rest.
-  const monthSpending = categoryData(monthTransactions(state, month), palette);
-  const hbar = monthSpending.filter(d => shows(d.name));
-  const hbarTotal = monthSpending.reduce((sum, d) => sum + d.value, 0);
-  const hbarData = {
-    labels: hbar.map(d => labelFor(d.name)),
-    datasets: [{
-      data: hbar.map(d => d.value),
-      backgroundColor: hbar.map(d => colorFor(d.name)),
+  const view = analysis(state);
+  const labels = view.span.map(m => monthLabel(m, state.ui.lang));
+  let trendType = 'bar';
+  let datasets;
+  if (view.focus.length > 1) {
+    trendType = 'line';
+    let greys = 0;
+    datasets = view.focus.map((name) => {
+      const color = colorFor(name);
+      return {
+        label: categoryName(name, t),
+        data: view.rows.find(r => r.name === name).values.map(round2),
+        borderColor: color,
+        backgroundColor: color,
+        borderWidth: 2,
+        borderDash: palette.slotIndex.has(name) ? [] : GREY_DASHES[greys++],
+        pointRadius: 3,
+        pointBorderColor: colors.surface,
+        pointBorderWidth: 2,
+        tension: 0.25,
+      };
+    });
+  } else {
+    const name = view.focus[0];
+    const row = view.rows.find(r => r.name === name);
+    const avg = row ? row.avg : view.totalAvg;
+    datasets = [{
+      type: 'bar',
+      label: name ? categoryName(name, t) : t('dashboard.spending'),
+      data: (row ? row.values : view.totals).map(round2),
+      backgroundColor: name ? colorFor(name) : colors.palette[0],
       borderRadius: 4,
       borderSkipped: 'start',
-      maxBarThickness: 22,
-    }],
-  };
-  keepOrBuild('chart-hbar', JSON.stringify([shared, hbarData, hbarTotal]), (canvas) => {
-    canvas.parentElement.style.height = `${Math.max(hbar.length * 36 + 24, 120)}px`;
-    const valueLabels = {
-      id: 'valueLabels',
-      afterDatasetsDraw(chart) {
-        const { ctx } = chart;
-        const meta = chart.getDatasetMeta(0);
-        ctx.save();
-        ctx.font = `600 11px ${Chart.defaults.font.family}`;
-        ctx.fillStyle = colors.text;
-        ctx.textBaseline = 'middle';
-        meta.data.forEach((bar, i) => {
-          const value = chart.data.datasets[0].data[i];
-          const pct = hbarTotal > 0 ? Math.round((value / hbarTotal) * 100) : 0;
-          ctx.fillText(`${money(value, { currency })} · ${pct}%`, bar.x + 6, bar.y);
-        });
-        ctx.restore();
-      },
-    };
-    return new Chart(canvas, {
-      type: 'bar',
-      plugins: [valueLabels],
-      data: hbarData,
-      options: {
-        ...motion,
-        indexAxis: 'y',
-        responsive: true,
-        maintainAspectRatio: false,
-        layout: { padding: { right: 104 } },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            callbacks: {
-              label: (ctx) => `${money(ctx.parsed.x, { currency })} (${hbarTotal > 0 ? ((ctx.parsed.x / hbarTotal) * 100).toFixed(1) : 0}%)`,
-            },
-          },
-        },
-        scales: {
-          x: { display: false, beginAtZero: true },
-          y: { grid: { display: false }, ticks: { autoSkip: false } },
-        },
-      },
-    });
-  });
+      maxBarThickness: 24,
+      order: 2,
+    }];
+    if (avg !== null) {
+      datasets.push({
+        type: 'line',
+        label: t('dashboard.average'),
+        data: labels.map(() => round2(avg)),
+        borderColor: colors.text,
+        borderDash: [6, 4],
+        borderWidth: 1.5,
+        pointRadius: 0,
+        pointHoverRadius: 0,
+        order: 1,
+      });
+    }
+  }
+  keepOrBuild('chart-trend', JSON.stringify([shared, trendType, labels, datasets]), canvas => new Chart(canvas, {
+    type: trendType,
+    data: { labels, datasets },
+    options: {
+      ...motion,
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: tooltipLabel } } },
+      scales: scales(),
+    },
+  }));
 
-  const flow = monthlyData(trendTx);
+  const flow = monthlyData(transactionsUpTo(state, month));
   const from = Math.max(flow.monthKeys.length - monthCount, 0);
   const flowData = {
     labels: flow.monthKeys.slice(from).map(m => monthLabel(m, state.ui.lang)),
@@ -334,123 +458,45 @@ export function afterRender(state, t) {
       { label: t('dashboard.spending'), data: flow.spending.slice(from), backgroundColor: colors.palette[0] },
     ].map(d => ({ ...d, borderRadius: 4, borderSkipped: 'start', maxBarThickness: 22 })),
   };
-  keepOrBuild('chart-flow', JSON.stringify([shared, flowData]), (canvas) => {
-    return new Chart(canvas, {
-      type: 'bar',
-      data: flowData,
-      options: {
-        ...motion,
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8 } },
-          tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${money(ctx.parsed.y, { currency })}` } },
-        },
-        scales: {
-          x: { grid: { display: false } },
-          y: { beginAtZero: true, ticks: { callback: axisTick } },
-        },
+  keepOrBuild('chart-flow', JSON.stringify([shared, flowData]), canvas => new Chart(canvas, {
+    type: 'bar',
+    data: flowData,
+    options: {
+      ...motion,
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8 } },
+        tooltip: { callbacks: { label: tooltipLabel } },
       },
-    });
-  });
-
-  const { monthKeys, categories, byMonth } = categoryByMonthData(trendTx, palette);
-  const barCats = categories.filter(shows);
-  const shownMonths = monthKeys.slice(Math.max(monthKeys.length - monthCount, 0));
-  const stacked = state.ui.chartMode === 'stacked';
-  const barData = {
-    labels: shownMonths.map(m => monthLabel(m, state.ui.lang)),
-    datasets: barCats.map(cat => ({
-      label: labelFor(cat),
-      data: shownMonths.map(m => Number((byMonth[m][cat] || 0).toFixed(2))),
-      backgroundColor: colorFor(cat),
-      borderColor: colors.surface,
-      borderWidth: stacked ? 1 : 0,
-      borderRadius: stacked ? 0 : 2,
-      maxBarThickness: 40,
-    })),
-  };
-  keepOrBuild('chart-bar', JSON.stringify([shared, barData, stacked]), (canvas) => {
-    return new Chart(canvas, {
-      type: 'bar',
-      data: barData,
-      options: {
-        ...motion,
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: stacked ? { mode: 'index' } : undefined,
-        plugins: {
-          legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8 } },
-          tooltip: {
-            callbacks: {
-              label: (ctx) => `${ctx.dataset.label}: ${money(ctx.parsed.y, { currency })}`,
-              footer: stacked ? (items) => t('dashboard.total', { amount: money(items.reduce((sum, i) => sum + i.parsed.y, 0), { currency }) }) : undefined,
-            },
-          },
-        },
-        scales: {
-          x: { stacked, grid: { display: false }, ticks: { maxRotation: 45 } },
-          y: { stacked, beginAtZero: true, ticks: { callback: axisTick } },
-        },
-      },
-    });
-  });
+      scales: scales(),
+    },
+  }));
 }
 
-// Drawn in #modals with the other dialogs.
-export function renderSheet(state, t) {
-  if (!state.ui.chartFilterSheet || state.ui.tab !== 'dashboard') return '';
-  const { options, picked } = chartFilter(state);
-  return `
-  <div class="modal-backdrop" data-action="chart-filter-close" data-self-only>
-    <div class="modal filter-sheet" id="chart-filter-sheet" role="dialog" aria-modal="true" aria-labelledby="chart-filter-title" tabindex="-1">
-      <div class="modal-head">
-        <h2 id="chart-filter-title">${esc(t('dashboard.chartFilterTitle'))}</h2>
-        <button class="icon-btn" data-action="chart-filter-close" title="${esc(t('common.close'))}" aria-label="${esc(t('common.close'))}">✕</button>
-      </div>
-      <div class="filter-sheet-body">
-        <p class="muted" style="margin:0 0 var(--space-2);font-size:0.85rem">${esc(t('dashboard.chartFilterHint'))}</p>
-        ${checkRow({ on: picked.length === 0, action: 'chart-cat-all', label: t('dashboard.allCategories'), data: 'id="chart-cat-all"' })}
-        ${options.map((c, i) => checkRow({ on: picked.includes(c), action: 'chart-cat', label: seriesLabel(c, t), data: `id="chart-cat-${i}" data-cat="${esc(c)}"` })).join('')}
-      </div>
-      <div class="filter-sheet-foot">
-        <button class="btn ghost" data-action="chart-filter-clear">${esc(t('filters.reset'))}</button>
-        <button class="btn primary" data-action="chart-filter-close">${esc(t('common.done'))}</button>
-      </div>
-    </div>
-  </div>`;
-}
-
-// Every change re-renders the sheet from a string, which would jump its list back to the top.
-function setChartCategories(chartCategories) {
-  const top = document.querySelector('.filter-sheet-body')?.scrollTop || 0;
-  setUi({ chartCategories });
-  const body = document.querySelector('.filter-sheet-body');
-  if (body) body.scrollTop = top;
+// Every render rebuilds the chips from a string, which would scroll the tapped chip out of view.
+function keepingChipScroll(update) {
+  const left = document.querySelector('.focus-chips')?.scrollLeft || 0;
+  update();
+  const chips = document.querySelector('.focus-chips');
+  if (chips) chips.scrollLeft = left;
 }
 
 export const actions = {
-  'chart-mode': (el) => setUi({ chartMode: el.dataset.mode }),
   'chart-range': (el) => setUi({ chartRange: el.dataset.range }),
-  'chart-filter-open': () => {
-    setUi({ chartFilterSheet: true });
-    document.querySelector('#chart-filter-sheet .check-row.on')?.focus();
+  'chart-focus': (el) => {
+    const name = el.dataset.cat;
+    const focus = get().ui.chartFocus;
+    const next = !name ? [] : focus.includes(name) ? focus.filter(c => c !== name) : [...focus, name].slice(-MAX_FOCUS);
+    keepingChipScroll(() => setUi({ chartFocus: next }));
   },
-  'chart-filter-close': () => {
-    setUi({ chartFilterSheet: false });
-    document.getElementById('chart-filter-open')?.focus();
-  },
-  'chart-filter-clear': () => {
-    setChartCategories([]);
-    if (!get().ui.chartFilterSheet) document.getElementById('chart-filter-open')?.focus();
-  },
-  'chart-cat-all': () => setChartCategories([]),
-  // Ticking the last one left out means every category again, so "All" comes back on.
-  'chart-cat': (el) => {
-    const { options, picked } = chartFilter(get());
-    const cat = el.dataset.cat;
-    const next = picked.includes(cat) ? picked.filter(c => c !== cat) : [...picked, cat];
-    setChartCategories(next.length === options.length ? [] : next);
+  'toggle-fixed': () => setUi({ hideFixed: !get().ui.hideFixed }),
+  'dash-open-tx': (el) => {
+    setFilter({
+      categories: [el.dataset.cat], description: '', categorySearch: '',
+      currentMonth: false, dateFilterType: 'month', month: el.dataset.month, year: '', startDate: '', endDate: '',
+    });
+    location.hash = '#/transactions';
   },
   'dash-month-step': (el) => {
     const next = addMonths(dashboardMonth(get()), Number(el.dataset.step));

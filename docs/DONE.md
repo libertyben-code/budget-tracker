@@ -28,6 +28,7 @@ Archive of completed feedback items. Do not edit during sessions — items are m
 - [x] Remove the category filter dropdown from the Spending by Category card — OK
 - [x] Every account's real balance on the Dashboard: cards two per row (tap to switch), and with several accounts the Balance card shows the total, one figure per currency — OK
 - [x] Filter the two Spending by Category charts by category from a sheet above the charts (Monthly Overview keeps all spending; resets on reload) — OK
+- [x] Rework the dashboard charts for comparing months: category chips to focus or compare up to four, month bars against the 6-month average with fixed costs hideable, a focused trend chart in place of stacked/grouped, and a category × month table that opens the matching transactions; the chips replace the chart category sheet — OK
 
 ## UI / UX
 

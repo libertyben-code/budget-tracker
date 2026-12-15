@@ -117,6 +117,15 @@ Two attributes on `<html>`: `data-theme` (`light`/`dark`) and `data-accent`. `ap
 
 The chart palette (`--chart-1…8`) is deliberately **not** derived from the accent: a series colour is data, and following a per-device preference would make one chart mean different things on two phones.
 
+### Dashboard analysis
+
+Below the month figures, `views/dashboard.js` draws four cards from one `analysis()` pass: spending per category per month over the range (6M/12M/All, ending at the stepper's month), built by `spendingByCategoryMonth()` with **no folding into Other** — the palette still greys categories past eight, but every one keeps its row, chip and drill-down.
+
+- **Chips** set `ui.chartFocus` (at most four, in memory only). One focused category turns the trend into its bars; two to four into lines, where greyed categories are told apart by dash (the 6-4 dash is the average line's). The bars and the table grey out what is not focused instead of hiding it.
+- **Averages leave out partial months** (`partialMonths()`): the month in progress, and a first month whose history starts after its 7th — a bank hands over 90 days, not whole months, so that month would read as a cheap one.
+- **"Spending by Category"** compares the stepper's month with the up to six full months before it (tick = average). In the month in progress only an overspend shows a delta: being under average there is just the month not being over. **Fixed costs** are detected, not configured: present in each of at least three of those months with amounts within 10% — rent and subscriptions qualify, energy bills usually not. The note under the list names what the toggle hid.
+- **"Where it went"** shades a cell against that category's own average (red above, blue below, nothing within ±15%), so a heavy month stands out whatever the category's size. A cell or a bar row opens Transactions filtered to that category and month. Under 480px the Avg column moves under the name so six months fit a 360px phone; wider ranges scroll, and the table opens on its newest months and keeps its scroll across re-renders (`whereFromRight`).
+
 ### Selection ticks
 
 No native `input[type=checkbox]` anywhere in the app. `checkRow()` and `checkPill()` in `dom.js` render a drawn box with `role="checkbox"` + `aria-checked`, since the semantics are no longer carried by an input. The check glyph is always in the DOM and only changes colour — swapping it in and out would resize the box and shift the label beside it.
@@ -197,7 +206,7 @@ UX overhaul (2026-11) additions:
    - Create a category in Manage Categories and confirm it shows in a transaction's category picker; change one transaction's category, then run **Apply Rules to All** and confirm matching transactions follow.
 2. Import a CSV; confirm rows parse, dedupe against existing transactions, and auto-categorize via rules.
 3. Create/rename/delete a category rule; confirm it applies to matching transactions.
-4. Check dashboard charts (spending by category, monthly overview, category-by-month) update correctly when filters/date range change.
+4. On the Dashboard, tap category chips (one, then several) and check the bars, trend and table follow; step back a month; toggle 6M/12M/All; tap a table cell and land on Transactions filtered to that category and month.
 5. Add a savings account, record a deposit and a withdrawal; confirm balance and chart update. Add a recurring deposit rule and confirm catch-up applies correctly.
 6. Switch **Appearance** (Match phone / Light / Dark) and the EN/FR language in the Settings menu; pick an accent from the colour swatches. Confirm all three persist across reload, and that the menu stays open while trying several colours.
 7. Switch between accounts via the account switcher; confirm data is isolated per account.

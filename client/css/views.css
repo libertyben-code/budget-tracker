@@ -406,11 +406,49 @@ main {
 .charts > .card { min-width: 0; }
 .chart-box { position: relative; height: 300px; max-width: 100%; }
 
-.chart-split { display: grid; grid-template-columns: 1fr; gap: var(--space-4); }
-.chart-pane { min-width: 0; }
-@media (min-width: 900px) {
-  .chart-split { grid-template-columns: 1fr 1fr; }
-  .chart-pane + .chart-pane { border-left: 1px solid var(--border); padding-left: var(--space-4); }
+.chart-note { font-size: 0.85rem; margin: var(--space-1) 0 var(--space-2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.cat-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.key-tick { display: inline-block; width: 2px; height: 12px; margin-right: 6px; border-radius: 1px; background: var(--text); vertical-align: -1px; }
+.key-dash { display: inline-block; width: 18px; margin-right: 6px; border-top: 2px dashed var(--muted); vertical-align: middle; }
+
+/* One row on a phone, scrolled sideways; wrapped where there is room. */
+.focus-chips { display: flex; gap: var(--space-2); overflow-x: auto; scrollbar-width: none; margin: var(--space-3) calc(-1 * var(--space-4)) 0; padding: 0 var(--space-4) 2px; }
+.focus-chips::-webkit-scrollbar { display: none; }
+@media (min-width: 900px) { .focus-chips { flex-wrap: wrap; } }
+
+.usual-list { display: grid; gap: 2px; }
+.usual-row { display: grid; grid-template-columns: minmax(0, 7.5rem) 1fr auto; align-items: center; gap: var(--space-3); width: 100%; min-height: 36px; padding: 4px 6px; border-radius: var(--radius-sm); text-align: left; }
+.usual-row:hover { background: var(--surface-2); }
+.usual-row.dim { color: var(--muted); }
+.usual-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usual-track { position: relative; height: 12px; }
+.usual-bar { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; }
+.usual-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text); }
+.usual-value { font-size: 0.85rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.usual-delta { margin-left: 6px; font-weight: 400; color: var(--muted); }
+.usual-delta.up { color: var(--danger); }
+.usual-delta.down { color: var(--success); }
+
+.where-scroll { overflow-x: auto; }
+.where-table { width: 100%; border-collapse: separate; border-spacing: 1px; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.where-table th, .where-table td { padding: 0; font-weight: 400; text-align: right; white-space: nowrap; }
+.where-table thead th { padding: 4px 3px; color: var(--muted); vertical-align: bottom; }
+.where-table thead th.current { color: var(--text); font-weight: 600; }
+.where-table small { display: block; font-size: 0.7rem; }
+.where-table .where-name { position: sticky; left: 0; z-index: 1; max-width: 6rem; padding: 4px 6px 4px 0; overflow: hidden; text-overflow: ellipsis; text-align: left; background: var(--surface); box-shadow: 1px 0 0 var(--border); }
+.where-cell { display: block; width: 100%; min-width: 2.2rem; padding: 5px 3px; border-radius: 4px; text-align: right; background: var(--tint, transparent); }
+button.where-cell:hover { outline: 1px solid var(--muted); }
+.where-table .where-avg { padding: 5px 3px; color: var(--muted); }
+.where-table tr.dim { color: var(--muted); }
+.where-table tfoot th, .where-table tfoot td { border-top: 1px solid var(--border); font-weight: 600; }
+.where-name-avg { display: none; }
+@media (max-width: 480px) {
+  .where-table .where-avg { display: none; }
+  .where-table .where-name { max-width: 4.75rem; }
+  .where-table .where-name .cat-dot { display: none; }
+  .where-table tfoot td { font-weight: 400; }
+  .where-cell { min-width: 0; padding: 5px 2px; }
+  .where-name-avg { display: block; font-size: 0.7rem; font-weight: 400; color: var(--muted); }
 }
 
 /* The two people read as a pair either side of the card's centre line, so their
@@ -566,9 +604,6 @@ main.login {
   .tab-btn span { white-space: normal; text-align: center; line-height: 1.2; }
   .tab-btn:hover { background: var(--surface-2); color: var(--text); }
   .tab-btn.active { background: var(--accent-soft); color: var(--accent-strong); }
-
-  /* Alone on its row next to nothing, it left half the width empty. */
-  .charts > .card:first-child:has(+ .chart-wide) { grid-column: 1 / -1; }
 
   .selection-bar { left: calc(50% + var(--rail-w) / 2); bottom: var(--space-4); }
 

@@ -140,10 +140,8 @@ export function stats(filtered) {
   return { total, spending, income };
 }
 
-export const OTHER = '__other__';
-
 // Slots are assigned from the full dataset so filtering never repaints a
-// surviving category. Past 8 spending categories, the smallest fold into OTHER.
+// surviving category. Past 8 spending categories, the smallest fold into the "other" grey.
 export function categoryPalette(state) {
   const totals = {};
   for (const t of state.transactions) {
@@ -158,33 +156,35 @@ export function categoryPalette(state) {
   };
 }
 
-export function categoryData(filtered, palette) {
-  const spending = {};
-  for (const t of filtered) {
-    if (t.amount >= 0) continue;
-    const name = palette.fold.has(t.category) ? OTHER : t.category;
-    spending[name] = (spending[name] || 0) + Math.abs(t.amount);
-  }
-  return Object.entries(spending)
-    .map(([name, value]) => ({ name, value: Number(value.toFixed(2)) }))
-    .sort((a, b) => (a.name === OTHER) - (b.name === OTHER) || b.value - a.value);
+// The last `count` months up to `month`, starting no earlier than the first month with data.
+// A month with no transaction still counts, as nothing spent.
+export function monthSpan(state, month, count) {
+  const earliest = months(state).at(-1);
+  const span = [];
+  for (let m = month; earliest && m >= earliest && span.length < count; m = addMonths(m, -1)) span.unshift(m);
+  return span;
 }
 
-export function categoryByMonthData(filtered, palette) {
-  const byMonth = {};
-  const cats = new Set();
-  for (const t of filtered) {
-    if (t.amount >= 0) continue;
+// Months that would drag an average down: the one in progress, and a first month whose
+// history starts after its first week (a bank hands over 90 days, not whole months).
+export function partialMonths(state) {
+  const first = state.transactions.reduce((min, t) => (t.date && t.date < min ? t.date : min), '9999-99-99');
+  const partial = new Set([monthKey(todayIso())]);
+  if (Number(first.slice(8, 10)) > 7) partial.add(monthKey(first));
+  return partial;
+}
+
+// { category: { month: amount spent } } over the given months.
+export function spendingByCategoryMonth(state, monthKeys) {
+  const wanted = new Set(monthKeys);
+  const grid = {};
+  for (const t of state.transactions) {
     const m = monthKey(t.date);
-    if (!m) continue;
-    const cat = palette.fold.has(t.category) ? OTHER : t.category;
-    byMonth[m] = byMonth[m] || {};
-    byMonth[m][cat] = (byMonth[m][cat] || 0) + Math.abs(t.amount);
-    cats.add(cat);
+    if (t.amount >= 0 || !wanted.has(m)) continue;
+    grid[t.category] ??= {};
+    grid[t.category][m] = (grid[t.category][m] || 0) + Math.abs(t.amount);
   }
-  const monthKeys = Object.keys(byMonth).sort();
-  const categories = [...cats].sort((a, b) => (a === OTHER) - (b === OTHER) || a.localeCompare(b));
-  return { monthKeys, categories, byMonth };
+  return grid;
 }
 
 export function monthlyData(filtered) {
