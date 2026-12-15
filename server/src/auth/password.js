@@ -10,7 +10,9 @@ import { promisify } from 'node:util';
 const scrypt = promisify(crypto.scrypt);
 
 // scrypt cost. N=2^15 with r=8,p=1 is ~32 MB and a few ms — the OWASP-recommended
-// floor, comfortable for a login that happens a handful of times a day.
+// floor, comfortable for a login that happens a handful of times a day. OpenSSL needs
+// 128·r·(N+p+2) bytes for it, just over Node's 32 MiB default maxmem, so every call
+// passes twice 128·N·r.
 const SCRYPT = { N: 32768, r: 8, p: 1, keylen: 32 };
 
 let argon2 = null;
@@ -23,7 +25,7 @@ try {
 
 async function scryptHash(password) {
   const salt = crypto.randomBytes(16);
-  const dk = await scrypt(password, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p });
+  const dk = await scrypt(password, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p, maxmem: 256 * SCRYPT.N * SCRYPT.r });
   return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString('base64')}$${dk.toString('base64')}`;
 }
 
@@ -32,7 +34,7 @@ async function scryptVerify(stored, password) {
   if (scheme !== 'scrypt') return false;
   const salt = Buffer.from(saltB64, 'base64');
   const expected = Buffer.from(hashB64, 'base64');
-  const dk = await scrypt(password, salt, expected.length, { N: +N, r: +r, p: +p });
+  const dk = await scrypt(password, salt, expected.length, { N: +N, r: +r, p: +p, maxmem: 256 * N * r });
   // Both buffers are our own fixed length, so timingSafeEqual is safe to call.
   return crypto.timingSafeEqual(dk, expected);
 }
