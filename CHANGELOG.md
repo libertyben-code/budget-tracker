@@ -4,6 +4,31 @@ Release notes for Ça Compte ? (called Budget Tracker until 2.6.0). Versions bef
 
 ---
 
+## 2.7.0 — 2026-12-15
+
+### What's new
+
+- **Compare your spending month by month.** The Dashboard's spending analysis replaces the stacked category chart, whose pieces were hard to compare from one month to the next. One row of category chips drives everything: tap one to focus on it, or up to four to compare them.
+  - This month's bars show each category's usual amount (its average over the previous 6 months) and how far above or below it you are. Fixed costs, the ones that cost the same every month, can be hidden.
+  - A trend chart follows the focused categories over 6 months, 12 months or all your history, with the average as a dashed line.
+  - A category × month table shades each month against that category's own average. Tap a figure to open those transactions.
+  - Averages leave out the month in progress and a first month of history that starts late, so they are not dragged down.
+  - The chips replace the *All Categories* filter from 2.6.0.
+- **Transfers are no longer income or spending.** Money moved between your own accounts, such as a transfer to the joint account or a top-up of a savings pocket, used to count as spending when it left and as income when it arrived. Each category now has a *Leave out of income and spending* tick in Manage Categories.
+  - Net, In and Out, Monthly Overview, the Transactions totals and the spending analysis skip a ticked category. Your balance still counts it, and the totals show a *Moved between accounts* line so the money doesn't just vanish.
+  - *Transfers* comes ticked when you add the starter categories.
+  - A category that feeds a savings account is always left out, without a tick.
+
+### Fixes & improvements
+
+- **Signing in on a server without argon2.** When the server cannot load argon2 it falls back to scrypt, and that fallback failed on every login. It now works. Stored passwords are unchanged.
+
+### Before you update
+
+- If you already have a *Transfers* category (or one you use the same way), tick it in Manage Categories: categories that existed before this update start unticked.
+
+---
+
 ## 2.6.0 — 2026-11-18
 
 ### What's new
