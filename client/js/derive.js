@@ -128,24 +128,42 @@ export function years(state) {
   return [...new Set(state.transactions.map(t => t.date.slice(0, 4)))].filter(Boolean).sort().reverse();
 }
 
-export function stats(filtered) {
+// Money moved between the household's own accounts moves the balance but is neither income nor
+// spending: a category flagged "left out", and any category that feeds a savings account.
+export function counts(state) {
+  const leftOut = new Set([
+    ...state.categories.filter(c => c.leftOut).map(c => c.name),
+    ...state.savingsAccounts.map(s => s.category).filter(Boolean),
+  ]);
+  return t => !leftOut.has(t.category);
+}
+
+export function stats(rows, counted) {
   let total = 0;
   let spending = 0;
   let income = 0;
-  for (const t of filtered) {
+  let moved = 0;
+  let movedCount = 0;
+  for (const t of rows) {
+    if (!counted(t)) {
+      moved += t.amount;
+      movedCount++;
+      continue;
+    }
     total += t.amount;
     if (t.amount < 0) spending += Math.abs(t.amount);
     else income += t.amount;
   }
-  return { total, spending, income };
+  return { total, spending, income, moved, movedCount };
 }
 
 // Slots are assigned from the full dataset so filtering never repaints a
 // surviving category. Past 8 spending categories, the smallest fold into the "other" grey.
 export function categoryPalette(state) {
+  const counted = counts(state);
   const totals = {};
   for (const t of state.transactions) {
-    if (t.amount >= 0) continue;
+    if (t.amount >= 0 || !counted(t)) continue;
     totals[t.category] = (totals[t.category] || 0) + Math.abs(t.amount);
   }
   const ranked = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
@@ -177,21 +195,22 @@ export function partialMonths(state) {
 // { category: { month: amount spent } } over the given months.
 export function spendingByCategoryMonth(state, monthKeys) {
   const wanted = new Set(monthKeys);
+  const counted = counts(state);
   const grid = {};
   for (const t of state.transactions) {
     const m = monthKey(t.date);
-    if (t.amount >= 0 || !wanted.has(m)) continue;
+    if (t.amount >= 0 || !wanted.has(m) || !counted(t)) continue;
     grid[t.category] ??= {};
     grid[t.category][m] = (grid[t.category][m] || 0) + Math.abs(t.amount);
   }
   return grid;
 }
 
-export function monthlyData(filtered) {
+export function monthlyData(filtered, counted) {
   const monthly = {};
   for (const t of filtered) {
     const m = monthKey(t.date);
-    if (!m) continue;
+    if (!m || !counted(t)) continue;
     monthly[m] = monthly[m] || { spending: 0, income: 0 };
     if (t.amount < 0) monthly[m].spending += Math.abs(t.amount);
     else monthly[m].income += t.amount;

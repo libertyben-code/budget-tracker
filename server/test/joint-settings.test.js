@@ -83,7 +83,7 @@ test('v5 migration takes the joint split from the account whose salaries were se
   t.after(() => { db.close(); fs.rmSync(path.dirname(dbPath), { recursive: true, force: true }); });
   assert.deepEqual(JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'joint'").get().value),
     { wanted: 1800, salary1: 3000, salary2: 2000.5, name1: '', name2: '' });
-  assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '8');
+  assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value, '9');
   assert.equal(db.prepare("SELECT salary_person1 FROM accounts WHERE id = 'joint'").get().salary_person1, '3000', 'old columns stay');
 });
 

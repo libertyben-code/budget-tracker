@@ -87,7 +87,8 @@ export const api = {
   deleteRules: (patterns) => request('POST', '/rules/delete', { patterns }),
 
   categories: () => request('GET', '/categories'),
-  addCategory: (name) => request('POST', '/categories', { name }),
+  addCategory: (name, leftOut = false) => request('POST', '/categories', { name, leftOut }),
+  setCategoryLeftOut: (name, leftOut) => request('POST', '/categories/left-out', { name, leftOut }),
   renameCategory: (from, to) => request('POST', '/categories/rename', { from, to }),
   deleteCategory: (category, replacement) => request('POST', '/categories/delete', { category, replacement }),
 

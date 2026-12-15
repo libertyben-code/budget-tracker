@@ -47,11 +47,11 @@ function isIsoDate(value) {
 // ones, each with its transaction count across those accounts
 function categoryList(db, ws) {
   return db.prepare(`
-    SELECT name, SUM(n) AS count FROM (
-      SELECT category AS name, COUNT(*) AS n FROM transactions WHERE ${IN_WORKSPACE} GROUP BY category
-      UNION ALL SELECT name, 0 FROM custom_categories WHERE workspace_id = ?
+    SELECT name, SUM(n) AS count, MAX(left_out) AS leftOut FROM (
+      SELECT category AS name, COUNT(*) AS n, 0 AS left_out FROM transactions WHERE ${IN_WORKSPACE} GROUP BY category
+      UNION ALL SELECT name, 0, left_out FROM custom_categories WHERE workspace_id = ?
     ) GROUP BY name ORDER BY name
-  `).all(ws, ws);
+  `).all(ws, ws).map(c => ({ ...c, leftOut: c.leftOut === 1 }));
 }
 
 const EMPTY_JOINT = { wanted: null, salary1: null, salary2: null, name1: '', name2: '' };
@@ -505,9 +505,22 @@ export function createApiRouter(db) {
 
   router.post('/categories', (req, res) => {
     const name = (req.body.name || '').trim();
-    if (!name) return res.status(400).json({ error: 'name required' });
-    db.prepare('INSERT OR IGNORE INTO custom_categories (workspace_id, name) VALUES (?, ?)').run(req.ws, name);
+    const leftOut = req.body.leftOut ?? false;
+    if (!name || typeof leftOut !== 'boolean') return res.status(400).json({ error: 'name required, leftOut a boolean' });
+    db.prepare('INSERT OR IGNORE INTO custom_categories (workspace_id, name, left_out) VALUES (?, ?, ?)').run(req.ws, name, Number(leftOut));
     res.status(201).json({ name });
+  });
+
+  router.post('/categories/left-out', (req, res) => {
+    const { name, leftOut } = req.body;
+    if (typeof name !== 'string' || !name.trim() || typeof leftOut !== 'boolean') {
+      return res.status(400).json({ error: 'name and leftOut required' });
+    }
+    db.prepare(`
+      INSERT INTO custom_categories (workspace_id, name, left_out) VALUES (?, ?, ?)
+      ON CONFLICT(workspace_id, name) DO UPDATE SET left_out = excluded.left_out
+    `).run(req.ws, name, Number(leftOut));
+    res.json({ name, leftOut });
   });
 
   router.post('/categories/rename', (req, res) => {
@@ -522,8 +535,12 @@ export function createApiRouter(db) {
       ).run(target, from, req.ws).changes;
       rules = db.prepare('UPDATE category_rules SET category = ? WHERE category = ? AND workspace_id = ?').run(target, from, req.ws).changes;
       db.prepare('UPDATE savings_accounts SET category = ? WHERE category = ? AND workspace_id = ?').run(target, from, req.ws);
+      // merging into an existing category keeps it left out if either one was
+      const leftOut = db.prepare('SELECT MAX(left_out) AS v FROM custom_categories WHERE name IN (?, ?) AND workspace_id = ?')
+        .get(from, target, req.ws).v;
       // OR REPLACE: renaming onto an existing custom entry merges into it instead of hitting the PK
       db.prepare('UPDATE OR REPLACE custom_categories SET name = ? WHERE name = ? AND workspace_id = ?').run(target, from, req.ws);
+      if (leftOut) db.prepare('UPDATE custom_categories SET left_out = 1 WHERE name = ? AND workspace_id = ?').run(target, req.ws);
     })();
     res.json({ transactions, rules });
   });
