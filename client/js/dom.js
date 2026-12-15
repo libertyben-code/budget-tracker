@@ -22,8 +22,12 @@ function moneyFormat(currency, options = {}) {
 }
 
 // Rounded first: a float sum like -0.0000001 would otherwise show as "-€0.00".
-export function money(value, { currency, signed = false, compact = false }) {
-  const format = moneyFormat(currency, { ...(signed && { signDisplay: 'exceptZero' }), ...(compact && { notation: 'compact' }) });
+export function money(value, { currency, signed = false, compact = false, whole = false }) {
+  const format = moneyFormat(currency, {
+    ...(signed && { signDisplay: 'exceptZero' }),
+    ...(compact && { notation: 'compact' }),
+    ...(whole && { minimumFractionDigits: 0, maximumFractionDigits: 0 }),
+  });
   return format.format(Math.round(Number(value || 0) * 100) / 100 || 0);
 }
 

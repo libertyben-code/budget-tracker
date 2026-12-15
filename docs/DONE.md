@@ -21,6 +21,7 @@ Archive of completed feedback items. Do not edit during sessions — items are m
 ## Dashboard
 
 - [x] Remove the category filter dropdown from the Spending by Category card — OK
+- [x] Rework the dashboard charts for comparing months: category chips to focus or compare up to four, month bars against the 6-month average with fixed costs hideable, a focused trend chart in place of stacked/grouped, and a category × month table that opens the matching transactions — OK
 
 ## UI / UX
 
