@@ -10,6 +10,8 @@ Format: `- [ ] description` for pending. When done: delete from here, append to 
 
 ## Categorization
 
+- [ ] Suggest "Transfers" in the To categorise inbox when two of the household's own budget accounts show opposite amounts within 3 days of each other (one leaves, the other arrives)
+
 ## Dashboard
 
 ## Savings
